@@ -246,6 +246,33 @@ export function EvidenceExplorer({
                           <p className="text-sm leading-relaxed text-navy-800">
                             {record.summary}
                           </p>
+                          {record.category === 'handoffs' ? (
+                            <dl className="mt-2 grid gap-1 text-xs text-navy-800 sm:grid-cols-2">
+                              <div>
+                                <dt className="text-muted">Handoff status</dt>
+                                <dd className="font-medium">
+                                  {record.handoffStatus || record.status}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-muted">Sender / origin</dt>
+                                <dd className="font-medium">{record.sender}</dd>
+                              </div>
+                              <div>
+                                <dt className="text-muted">Recipient</dt>
+                                <dd className="font-medium">
+                                  {record.recipientName || '—'}
+                                  {record.recipientId
+                                    ? ` (${record.recipientId})`
+                                    : ''}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-muted">Source ID</dt>
+                                <dd className="font-mono">{record.sourceId}</dd>
+                              </div>
+                            </dl>
+                          ) : null}
                           <p className="mt-2 font-mono text-[11px] text-muted">
                             Record ID: {record.id}
                           </p>

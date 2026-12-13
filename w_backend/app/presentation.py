@@ -8,6 +8,11 @@ from typing import Any
 from .engine.access import same_org_room
 from .engine.decision import answer_question
 from .loader import Dataset
+from .ownership_presentation import (
+    build_ownership_snapshot,
+    handoff_evidence_entry,
+    task_handoffs_as_of,
+)
 from .timeline import (
     DEMO_PRESETS,
     OPENERS,
@@ -127,8 +132,22 @@ def build_dashboard(
     decision = _decision_card(data, engine, followup, nxt, agreement, as_of)
     financials = _financials(agreement, price)
     approvals = _approvals(approval, data)
-    evidence = _evidence(data, org=org, room=room, as_of=as_of)
-    responsibility = _responsibility(followup, data, task)
+    evidence = _evidence(
+        data,
+        org=org,
+        room=room,
+        as_of=as_of,
+        task=task,
+    )
+    ownership = build_ownership_snapshot(
+        data,
+        org=org,
+        room=room,
+        task=task,
+        followup=followup,
+        as_of=as_of,
+    )
+    responsibility = _responsibility(followup, data, task, ownership=ownership)
     reminder = _reminder(nxt, followup, data)
     drafts = _drafts(agreement, followup, nxt, as_of)
 
@@ -145,6 +164,7 @@ def build_dashboard(
         task=task,
         viewer_name=None if viewer is None else viewer.get("name"),
         ordered_clocks=ordered_clocks,
+        ownership=ownership,
     )
 
     from .alerts import build_alerts
@@ -170,6 +190,7 @@ def build_dashboard(
         "approvals": approvals,
         "evidence": evidence,
         "responsibility": responsibility,
+        "ownership": ownership,
         "reminder": reminder,
         "drafts": drafts,
         "engine": engine,
@@ -391,6 +412,7 @@ def _evidence(
     org: str,
     room: str,
     as_of: datetime,
+    task: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     records: list[dict[str, Any]] = []
 
@@ -489,9 +511,55 @@ def _evidence(
             }
         )
 
+    # Point 04: index active task + handoffs (timestamp-filtered; no future leak).
+    if task is not None and available(parse_ts(task["at"]), as_of):
+        static_owner = task.get("owner")
+        owner_name = _staff_name(data, static_owner)
+        records.append(
+            {
+                "id": task["id"],
+                "sourceId": task["id"],
+                "category": "handoffs",
+                "title": f"Task · {task.get('title') or task['id']}",
+                "timestamp": task["at"],
+                "sender": owner_name,
+                "status": "active",
+                "summary": (
+                    f"Starting task {task['id']}. Static owner: {owner_name} "
+                    f"({static_owner}). Due: {task.get('due')}. "
+                    f"{(task.get('summary') or '')[:120]}"
+                ),
+                "handoffStatus": "task",
+                "recipientId": static_owner,
+                "recipientName": owner_name,
+                "taskId": task["id"],
+            }
+        )
+        for handoff in task_handoffs_as_of(
+            data,
+            org=org,
+            room=room,
+            task_id=task["id"],
+            as_of=as_of,
+        ):
+            records.append(
+                handoff_evidence_entry(
+                    data,
+                    handoff,
+                    static_owner_id=static_owner,
+                )
+            )
+
     records.sort(key=lambda r: r["timestamp"])
     return {
-        "categories": ["contracts", "emails", "chats", "sign_offs", "delivery_logs"],
+        "categories": [
+            "contracts",
+            "emails",
+            "chats",
+            "sign_offs",
+            "delivery_logs",
+            "handoffs",
+        ],
         "records": records,
         "totalCount": len(records),
     }
@@ -501,6 +569,7 @@ def _responsibility(
     followup: dict[str, Any] | None,
     data: Dataset,
     task: dict[str, Any],
+    ownership: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if followup is None:
         return {
@@ -515,15 +584,21 @@ def _responsibility(
     handoff = followup.get("handoff")
     state = followup.get("state")
     handoff_status = "owned"
+    handoff_to = None
     if handoff:
         handoff_status = "handed_off"
+        if ownership and ownership.get("effectiveOwnerName"):
+            handoff_to = ownership.get("effectiveOwnerName")
+        else:
+            handoff_to = _staff_name(data, owner)
     if state == "expired":
         handoff_status = "blocked"
+    pending = [] if ownership is None else ownership.get("pendingProposals") or []
     return {
         "taskOwner": _staff_name(data, owner),
         "ownerRole": "Task owner",
         "handoffStatus": handoff_status,
-        "handoffTo": None,
+        "handoffTo": handoff_to,
         "dueTime": followup.get("due") or to_ist_minute(parse_ts(task["due"])),
         "taskDescription": task.get("summary") or task.get("title") or "",
         "blockers": [] if followup.get("receipt") else [f"Reservation state: {state}"],
@@ -531,6 +606,12 @@ def _responsibility(
         "handoffId": handoff,
         "receiptId": followup.get("receipt"),
         "state": state,
+        "taskId": task.get("id"),
+        "staticOwnerId": None if ownership is None else ownership.get("staticOwnerId"),
+        "staticOwnerName": None if ownership is None else ownership.get("staticOwnerName"),
+        "ownershipAsOf": None if ownership is None else ownership.get("ownershipAsOf"),
+        "pendingProposalIds": [p.get("id") for p in pending if p.get("id")],
+        "handoffNullMeans": None if ownership is None else ownership.get("handoffNullMeans"),
     }
 
 

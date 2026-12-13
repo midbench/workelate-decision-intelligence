@@ -13,6 +13,7 @@ from typing import Any
 from .engine.access import resolve_access, same_org_room
 from .engine.decision import answer_question
 from .loader import Dataset
+from .ownership_presentation import HANDOFF_NULL_MEANS, build_ownership_snapshot
 from .presentation import resolve_timeline_question
 from .timeline import format_clock_label, normalize_timestamp, previous_checkpoint
 from .timeutil import available, parse_ts
@@ -42,6 +43,7 @@ def _evidence_id_set(
     org: str,
     room: str,
     as_of,
+    task_id: str | None = None,
 ) -> set[str]:
     ids: set[str] = set()
     for collection in (
@@ -57,6 +59,21 @@ def _evidence_id_set(
             if not available(parse_ts(row["at"]), as_of):
                 continue
             ids.add(row["id"])
+    if task_id:
+        task = data.tasks_by_id.get(task_id)
+        if task is not None and available(parse_ts(task["at"]), as_of):
+            if same_org_room(task, org, room) or (
+                task.get("org") == org and task.get("room") == room
+            ):
+                ids.add(task_id)
+    for row in data.handoffs:
+        if not same_org_room(row, org, room):
+            continue
+        if task_id is not None and row.get("task") != task_id:
+            continue
+        if not available(parse_ts(row["at"]), as_of):
+            continue
+        ids.add(row["id"])
     return ids
 
 
@@ -297,6 +314,54 @@ def build_evidence_insights(
             kind_hint="emails",
         )
 
+    handoff_id = followup.get("handoff")
+    if handoff_id:
+        add(
+            handoff_id,
+            decision="Accepted task handoff",
+            verdict="accepted",
+            reason="Latest accepted handoff at or before this checkpoint; transfers effective ownership.",
+            impact="Effective owner for reminders and HOLD sender authority follows this handoff.",
+            kind_hint="handoffs",
+        )
+    for row in evidence_records:
+        if row.get("category") != "handoffs":
+            continue
+        rid = row["id"]
+        if rid == handoff_id:
+            continue
+        if any(i["recordId"] == rid for i in insights):
+            continue
+        status = row.get("handoffStatus") or "proposed"
+        if status == "task":
+            add(
+                rid,
+                decision="Starting task ownership",
+                verdict="supporting",
+                reason="Static task owner record; remains responsible until an accepted handoff.",
+                impact="Baseline ownership for Point 04; proposals do not change this alone.",
+                kind_hint="handoffs",
+            )
+            continue
+        add(
+            rid,
+            decision="Proposed task handoff"
+            if status == "proposed"
+            else "Task handoff record",
+            verdict="informational" if status == "proposed" else "supporting",
+            reason=(
+                "Proposed handoff does not change ownership until accepted."
+                if status == "proposed"
+                else "Handoff record available at this checkpoint."
+            ),
+            impact=(
+                "Visible ownership trail only — proposals leave the static/effective owner unchanged."
+                if status == "proposed"
+                else "Supports ownership audit trail."
+            ),
+            kind_hint="handoffs",
+        )
+
     # Highlight ordinary supplier messages that are NOT the receipt (reject for booking).
     for row in evidence_records:
         if row.get("category") != "emails":
@@ -364,6 +429,7 @@ def build_decision_trace(
     data: Dataset | None = None,
     evidence_records: list[dict[str, Any]] | None = None,
     as_of: datetime | None = None,
+    ownership: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Seven-step engine trace. `result` stays raw; `presentation` is UI-facing."""
     agreement = engine.get("agreement")
@@ -379,6 +445,17 @@ def build_decision_trace(
         sid = row.get("sourceId")
         if isinstance(sid, str) and sid not in evidence_index:
             evidence_index[sid] = row
+
+    if ownership is None and data is not None and as_of is not None:
+        ownership = build_ownership_snapshot(
+            data,
+            org=question.get("org") or "",
+            room=task.get("room") or "",
+            task=task,
+            followup=followup,
+            as_of=as_of,
+        )
+    ownership = ownership or {}
 
     access = {
         "granted": False,
@@ -493,10 +570,27 @@ def build_decision_trace(
             "title": "Task ownership resolution",
             "status": "ok",
             "result": {
+                # Engine-authoritative effective owner / accepted handoff at as_of.
                 "owner": followup.get("owner"),
                 "handoff": followup.get("handoff"),
+                # Presentation audit trail (does not alter engine followup).
+                "taskId": task.get("id"),
+                "staticOwner": task.get("owner"),
+                "effectiveOwner": followup.get("owner"),
+                "ownershipAsOf": ownership.get("ownershipAsOf"),
+                "pendingProposals": [
+                    p.get("id") for p in (ownership.get("pendingProposals") or [])
+                ],
+                "acceptedHandoffs": [
+                    a.get("id") for a in (ownership.get("acceptedHandoffs") or [])
+                ],
+                "handoffNullMeans": ownership.get("handoffNullMeans") or HANDOFF_NULL_MEANS,
             },
-            "explanation": "Task owner until latest accepted handoff at this timestamp.",
+            "explanation": (
+                "Static task owner until the latest accepted handoff at this timestamp; "
+                "proposals do not transfer ownership. handoff=null means no accepted "
+                "handoff was effective yet — not that handoff records are absent."
+            ),
         },
         {
             "step": 7,
@@ -517,6 +611,7 @@ def build_decision_trace(
             step=step,
             engine=engine,
             question=question,
+            ownership=ownership,
             task=task,
             data=data,
             evidence_index=evidence_index,
@@ -622,6 +717,7 @@ def _trace_presentation(
     data: Dataset | None,
     evidence_index: dict[str, dict[str, Any]],
     access: dict[str, Any] | None = None,
+    ownership: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     n = step["step"]
     status = step["status"]
@@ -633,6 +729,7 @@ def _trace_presentation(
     followup = engine.get("followup") or {}
     nxt = engine.get("next") or {}
     access = access or {}
+    ownership = ownership or {}
 
     findings: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
@@ -943,26 +1040,93 @@ def _trace_presentation(
         outcome = "Verified" if receipt else "Unresolved — receipt not verified"
 
     elif n == 6:
-        checked = "Resolve the responsible owner at this checkpoint (task owner or latest accepted handoff)."
+        checked = (
+            "Resolve original task ownership, any pending proposals, and the effective "
+            "owner at this checkpoint (static task owner until an accepted handoff)."
+        )
         owner_id = followup.get("owner")
         handoff_id = followup.get("handoff")
-        findings = [
-            _finding("Responsible owner", _staff_label(data, owner_id), note=f"Staff ID {owner_id}" if owner_id else None),
-            _finding(
-                "Accepted handoff",
-                handoff_id if handoff_id else "None — task owner retained",
+        static_owner = ownership.get("staticOwnerId") or task.get("owner")
+        task_id = ownership.get("taskId") or task.get("id")
+        pending = ownership.get("pendingProposals") or []
+        pending_ids = [p.get("id") for p in pending if p.get("id")]
+        pending_label = (
+            ", ".join(pending_ids)
+            if pending_ids
+            else "None visible at this checkpoint"
+        )
+        if handoff_id:
+            handoff_finding = _finding(
+                "Accepted handoff (effective)",
+                handoff_id,
                 verified=True,
-                note="Latest accepted handoff at or before this checkpoint, when present.",
+                note="Latest accepted handoff at or before this checkpoint.",
+            )
+        else:
+            handoff_finding = _finding(
+                "Accepted handoff (effective)",
+                "null — no accepted handoff effective at this checkpoint",
+                verified=True,
+                note=ownership.get("handoffNullMeans") or HANDOFF_NULL_MEANS,
+            )
+        findings = [
+            _finding(
+                "Original task ID",
+                task_id,
+                note="Starting task record; static owner field lives here.",
+            ),
+            _finding(
+                "Static task owner",
+                _staff_label(data, static_owner),
+                note=f"Staff ID {static_owner}" if static_owner else None,
+            ),
+            _finding(
+                "Effective owner at checkpoint",
+                _staff_label(data, owner_id),
+                note=f"Staff ID {owner_id}" if owner_id else None,
+            ),
+            handoff_finding,
+            _finding(
+                "Pending proposals",
+                pending_label,
+                verified=True,
+                note="Proposals never transfer ownership; shown separately from accepted handoffs.",
+            ),
+            _finding(
+                "Ownership timestamp",
+                ownership.get("ownershipAsOf") or result.get("ownershipAsOf"),
+                note="Checkpoint as_of used for historical ownership resolution.",
             ),
         ]
         if not owner_id:
             warnings.append("Owner is not verified in engine follow-up output.")
-        ref = _evidence_ref(evidence_index, handoff_id, fallback_title="Handoff", data=data)
-        if ref:
-            evidence.append(ref)
+        if not handoff_id and pending_ids:
+            warnings.append(
+                "Handoff proposals exist but are not accepted yet — effective owner remains the static task owner."
+            )
+        # Cite task + handoff source IDs (proposals and accepted when visible).
+        for eid, title in (
+            (task_id, "Task"),
+            (handoff_id, "Accepted handoff"),
+            *[(pid, "Proposed handoff") for pid in pending_ids],
+        ):
+            ref = _evidence_ref(evidence_index, eid, fallback_title=title, data=data)
+            if ref:
+                evidence.append(ref)
+        for row in ownership.get("acceptedHandoffs") or []:
+            rid = row.get("id")
+            if rid and rid != handoff_id:
+                ref = _evidence_ref(
+                    evidence_index, rid, fallback_title="Accepted handoff", data=data
+                )
+                if ref:
+                    evidence.append(ref)
         why = (
-            "Ownership drives reminder targeting and who may send a qualifying HOLD receipt."
+            "Ownership drives reminder targeting and who may send a qualifying HOLD receipt. "
+            "Evaluate owner_as_of at each email timestamp; do not treat handoff=null as "
+            "proof that no handoff records exist."
         )
+        outcome = "Completed — ownership resolved at checkpoint"
 
     else:  # step 7
         checked = (
@@ -1021,6 +1185,7 @@ def build_intelligence(
     task: dict[str, Any],
     viewer_name: str | None,
     ordered_clocks: list[str] | None = None,
+    ownership: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clock = normalize_timestamp(timestamp)
     as_of = parse_ts(clock)
@@ -1044,6 +1209,17 @@ def build_intelligence(
             org=org,
             room=room,
             as_of=parse_ts(prev_ts),
+            task_id=task["id"],
+        )
+
+    if ownership is None:
+        ownership = build_ownership_snapshot(
+            data,
+            org=org,
+            room=room,
+            task=task,
+            followup=engine.get("followup"),
+            as_of=as_of,
         )
 
     agreement = engine.get("agreement") or {}
@@ -1069,6 +1245,7 @@ def build_intelligence(
         data=data,
         evidence_records=evidence_records,
         as_of=as_of,
+        ownership=ownership,
     )
 
     return {
@@ -1076,6 +1253,7 @@ def build_intelligence(
         "whatChanged": what_changed,
         "evidenceInsights": insights,
         "decisionTrace": trace,
+        "ownership": ownership,
         "checkpointState": {
             "reservationState": (engine.get("followup") or {}).get("state"),
             "owner": (engine.get("followup") or {}).get("owner"),
@@ -1083,5 +1261,8 @@ def build_intelligence(
             "cleared": (engine.get("approval") or {}).get("cleared"),
             "action": (engine.get("next") or {}).get("action"),
             "quote": (engine.get("price") or {}).get("quote"),
+            "handoff": (engine.get("followup") or {}).get("handoff"),
+            "taskId": task.get("id"),
+            "staticOwner": task.get("owner"),
         },
     }

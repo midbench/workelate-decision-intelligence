@@ -96,6 +96,7 @@ export function evidenceCategoryLabel(category: EvidenceCategory): string {
     chats: 'Chats',
     sign_offs: 'Sign-offs',
     delivery_logs: 'Delivery logs',
+    handoffs: 'Handoffs',
   }
   return map[category]
 }

@@ -45,6 +45,7 @@ export type EvidenceCategory =
   | 'chats'
   | 'sign_offs'
   | 'delivery_logs'
+  | 'handoffs'
 
 export type RecordStatus =
   | 'active'
@@ -118,6 +119,10 @@ export interface EvidenceRecord {
   sender: string
   status: RecordStatus
   summary: string
+  handoffStatus?: string
+  recipientId?: string
+  recipientName?: string
+  taskId?: string
 }
 
 export interface EvidenceSnapshot {
@@ -134,6 +139,57 @@ export interface ResponsibilitySnapshot {
   dueTime: string
   taskDescription: string
   blockers: string[]
+  ownerId?: string | null
+  handoffId?: string | null
+  receiptId?: string | null
+  state?: string | null
+  taskId?: string | null
+  staticOwnerId?: string | null
+  staticOwnerName?: string | null
+  ownershipAsOf?: string | null
+  pendingProposalIds?: string[]
+  handoffNullMeans?: string | null
+}
+
+export interface OwnershipHandoffRecord {
+  id: string
+  status?: string
+  at?: string
+  atIst?: string
+  to?: string
+  toName?: string | null
+  fromOwnerId?: string | null
+  fromOwnerName?: string | null
+  taskId?: string
+}
+
+export interface OwnershipSnapshot {
+  taskId: string
+  staticOwnerId?: string | null
+  staticOwnerName?: string | null
+  staticOwnerLabel?: string | null
+  effectiveOwnerId?: string | null
+  effectiveOwnerName?: string | null
+  effectiveOwnerLabel?: string | null
+  handoffId?: string | null
+  ownershipAsOf?: string | null
+  handoffNullMeans?: string
+  proposedHandoffs: OwnershipHandoffRecord[]
+  acceptedHandoffs: OwnershipHandoffRecord[]
+  pendingProposals: OwnershipHandoffRecord[]
+  ownerAtEmails: Array<{
+    mailId: string
+    at: string
+    atIst?: string
+    sender?: string
+    to?: string
+    delivery?: string
+    bodyPrefix?: string
+    thenOwnerId?: string
+    thenOwnerName?: string | null
+    thenHandoffId?: string | null
+  }>
+  sourceIds: string[]
 }
 
 export interface ReminderSnapshot {
@@ -332,6 +388,7 @@ export interface IntelligenceSnapshot {
   whatChanged: WhatChangedSnapshot
   evidenceInsights: EvidenceInsight[]
   decisionTrace: DecisionTraceStep[]
+  ownership?: OwnershipSnapshot
   checkpointState: {
     reservationState?: string | null
     owner?: string | null
@@ -339,6 +396,9 @@ export interface IntelligenceSnapshot {
     cleared?: boolean | null
     action?: string | null
     quote?: string | null
+    handoff?: string | null
+    taskId?: string | null
+    staticOwner?: string | null
   }
 }
 
@@ -387,6 +447,7 @@ export interface DashboardPayload {
   approvals: ApprovalSnapshot
   evidence: EvidenceSnapshot
   responsibility: ResponsibilitySnapshot
+  ownership?: OwnershipSnapshot
   reminder: ReminderSnapshot
   drafts: DraftsSnapshot
   intelligence?: IntelligenceSnapshot

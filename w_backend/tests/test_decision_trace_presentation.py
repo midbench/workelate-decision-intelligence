@@ -135,6 +135,13 @@ def test_evidence_ids_are_real(dataset_1000):
     # Identity access row is a real access-table ID, not always in evidence explorer.
     step1 = dash["intelligence"]["decisionTrace"][0]["result"] or {}
     engine_ids.add(step1.get("accessId"))
+    step6 = dash["intelligence"]["decisionTrace"][5]["result"] or {}
+    engine_ids.add(step6.get("taskId"))
+    engine_ids.add(step6.get("staticOwner"))
+    engine_ids.update(step6.get("pendingProposals") or [])
+    engine_ids.update(step6.get("acceptedHandoffs") or [])
+    ownership = dash.get("ownership") or {}
+    engine_ids.update(ownership.get("sourceIds") or [])
     engine_ids = {i for i in engine_ids if isinstance(i, str) and i}
     for step in dash["intelligence"]["decisionTrace"]:
         for ref in step["presentation"]["evidence"]:

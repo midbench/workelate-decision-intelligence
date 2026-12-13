@@ -32,7 +32,9 @@ Rules:
 13. When asked what remains unresolved, ground the answer in checkpointState, followup.state, approval.cleared, alerts and engine.next.action.
 14. If conversation_history is provided, treat it as prior Q&A in this thread only. Prefer the current decision_context for facts.
 15. Never send email, create reminders, approve spend, or execute business actions.
-16. Respond with a single JSON object only, no markdown fences, with keys:
+16. Ownership questions: use ownership.* and engine.followup.owner/handoff. Cite taskId, ownerId and handoff IDs from allowed_evidence_ids. handoff=null means no accepted handoff at the checkpoint — never claim handoff records are absent when ownership.proposedHandoffs or ownership.acceptedHandoffs lists them. For owner-at-email-time use ownership.ownerAtEmails.
+17. Never invent a supplier acknowledgement; only followup.receipt counts as a booking HOLD receipt.
+18. Respond with a single JSON object only, no markdown fences, with keys:
    answer (string), supporting_evidence_ids (array of strings), suggested_next_action (string or null).
 """
 
