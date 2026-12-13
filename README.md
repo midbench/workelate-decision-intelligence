@@ -1,4 +1,4 @@
-# WorkElate — AI-Powered Decision Intelligence
+# 5 PM Decision — AI-Powered Decision Intelligence
 
 **Turn scattered business information into clear, evidence-backed decisions.**
 
