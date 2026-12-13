@@ -78,7 +78,7 @@ def _select_riders(
     as_of: datetime,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
-    for doc in data.documents:
+    for doc in data.room_rows("documents", org, room):
         if not same_org_room(doc, org, room):
             continue
         if doc.get("kind") != "amendment":

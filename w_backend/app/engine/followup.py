@@ -67,7 +67,7 @@ def owner_as_of(
 ) -> tuple[str, str | None]:
     accepted = [
         row
-        for row in data.handoffs
+        for row in data.room_rows("handoffs", org, room)
         if same_org_room(row, org, room)
         and row.get("task") == task["id"]
         and row.get("status") == "accepted"
@@ -98,7 +98,7 @@ def _first_receipt(
     prefix = f"HOLD {terms.lot} / "
 
     candidates: list[dict[str, Any]] = []
-    for mail in data.mail:
+    for mail in data.room_rows("mail", org, room):
         if not same_org_room(mail, org, room):
             continue
         if mail.get("delivery") != "delivered":

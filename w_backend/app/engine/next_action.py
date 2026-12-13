@@ -68,7 +68,7 @@ def _reminder_decision(
 ) -> tuple[str, str | None, str | None]:
     matched = [
         row
-        for row in data.reminders
+        for row in data.room_rows("reminders", org, room)
         if same_org_room(row, org, room)
         and row.get("task") == task["id"]
         and available(parse_ts(row["at"]), as_of)

@@ -24,7 +24,7 @@ def resolve_price(
     eligible: list[tuple[dict[str, Any], dict[str, Any]]] = []
     # (quote_doc, qualifying_mail)
 
-    for doc in data.documents:
+    for doc in data.room_rows("documents", org, room):
         if not same_org_room(doc, org, room):
             continue
         if doc.get("kind") != "quotation" or doc.get("status") != "issued":
@@ -107,11 +107,17 @@ def _qualifying_letter(
     supplier_sender: str,
     as_of: datetime,
 ) -> dict[str, Any] | None:
-    """Issued quote must appear in files on a received email from the supplier sender."""
+    """Issued quote must appear in files on a received email from the supplier sender.
+
+    Candidates come from the structural (org, room, quote_id) received-mail index.
+    Sender and as_of filters, plus max(at, id) selection, remain query-time — the
+    chosen letter is never cached without as_of.
+    """
     matches: list[dict[str, Any]] = []
-    for mail in data.mail:
+    for mail in data.received_mail_for_quote(org, room, quote_id):
         if not same_org_room(mail, org, room):
             continue
+        # Index is built for delivery == "received" only; keep the check explicit.
         if mail.get("delivery") != "received":
             continue
         if mail.get("sender") != supplier_sender:

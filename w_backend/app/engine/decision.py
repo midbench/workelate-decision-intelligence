@@ -56,7 +56,13 @@ def answer_question(
         return _null_result(qid)
 
     room = task["room"]
-    if not has_grant(data.access, org=org, room=room, viewer=viewer, as_of=when):
+    if not has_grant(
+        data.room_rows("access", org, room),
+        org=org,
+        room=room,
+        viewer=viewer,
+        as_of=when,
+    ):
         return _null_result(qid)
 
     agreement_raw = resolve_agreement(

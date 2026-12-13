@@ -96,7 +96,7 @@ def _latest_policy(
 ) -> dict[str, Any] | None:
     matched = [
         row
-        for row in data.policy
+        for row in data.room_rows("policy", org, room)
         if same_org_room(row, org, room) and available(parse_ts(row["at"]), as_of)
     ]
     if not matched:
@@ -115,7 +115,7 @@ def _latest_signoff(
 ) -> dict[str, Any] | None:
     matched = [
         row
-        for row in data.signoffs
+        for row in data.room_rows("signoffs", org, room)
         if same_org_room(row, org, room)
         and row.get("quote") == quote_id
         and row.get("by") == officer
@@ -137,7 +137,7 @@ def _vp_instruction(
 ) -> tuple[str | None, bool]:
     matched = [
         row
-        for row in data.chat
+        for row in data.room_rows("chat", org, room)
         if same_org_room(row, org, room)
         and row.get("link") == task_id
         and row.get("writer") == vp_id
